@@ -1,0 +1,20 @@
+# Compilación y temporales
+build/
+.dart_tool/
+.idea/
+*.iml
+.gradle/
+.kotlin/
+.flutter-plugins*
+local.properties
+**/GeneratedPluginRegistrant.*
+*(Restored*)*
+
+# Llave de firma: NUNCA subir (va en los secretos de GitHub)
+key.properties
+*.jks
+*.keystore
+keystore_base64.txt
+
+# Originales
+app/assets/logo_original.jpg
