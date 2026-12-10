@@ -18,3 +18,7 @@ keystore_base64.txt
 
 # Originales
 app/assets/logo_original.jpg
+
+# Archivos de Windows
+desktop.ini
+Thumbs.db
