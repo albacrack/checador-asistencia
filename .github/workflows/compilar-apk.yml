@@ -57,8 +57,11 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           echo "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > android/app/checador-amaras.jks
+          PW=$(printf '%s' "$KEY_PASSWORD" | tr -d '\r\n\t ' | sed 's/^storePassword=//')
+          echo "Llave: $(stat -c %s android/app/checador-amaras.jks) bytes (esperado 2216); contrasena: ${#PW} caracteres (esperado 24)"
+          keytool -list -keystore android/app/checador-amaras.jks -storepass "$PW" > /dev/null && echo "Llave y contrasena OK"
           printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=checador\nstoreFile=checador-amaras.jks\n' \
-            "$KEY_PASSWORD" "$KEY_PASSWORD" > android/key.properties
+            "$PW" "$PW" > android/key.properties
 
       - name: Dependencias e íconos
         run: |
