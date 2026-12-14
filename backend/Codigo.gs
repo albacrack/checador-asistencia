@@ -636,10 +636,7 @@ function archivarRegistros_() {
   const ultima = hoja.getLastRow();
   if (ultima < 2) return 0;
 
-  // Fecha de corte: primer día del mes que se conserva
-  const hoy = new Date();
-  const corte = Utilities.formatDate(
-    new Date(hoy.getFullYear(), hoy.getMonth() - (MESES_EN_REGISTROS - 1), 1), TZ, 'yyyy-MM-dd');
+  const corte = corteArchivo_();
   const nCol = COLS.REGISTROS.length;
   const cFecha = COLS.REGISTROS.indexOf('Fecha');
 
@@ -682,6 +679,13 @@ function archivarRegistros_() {
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Primer día ('yyyy-MM-dd') del periodo que se conserva en Registros; lo anterior está en el histórico. */
+function corteArchivo_() {
+  const hoy = new Date();
+  return Utilities.formatDate(
+    new Date(hoy.getFullYear(), hoy.getMonth() - (MESES_EN_REGISTROS - 1), 1), TZ, 'yyyy-MM-dd');
 }
 
 /** Hoja "Registros" del archivo histórico de un año (lo crea si no existe). */
@@ -730,12 +734,21 @@ function generarReporteFecha() {
   if (r.getSelectedButton() !== ui.Button.OK) return;
   const fecha = r.getResponseText().trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) { ui.alert('Formato inválido. Usa aaaa-mm-dd, por ejemplo 2026-12-09.'); return; }
+  if (fecha < corteArchivo_()) {
+    ui.alert('Esa fecha ya está en el archivo histórico',
+      'Las checadas anteriores al ' + corteArchivo_() + ' se movieron a "Checador Asistencia - Histórico". ' +
+      'Su reporte ya generado se conserva tal cual en "Reporte diario" y no se puede volver a generar.',
+      ui.ButtonSet.OK);
+    return;
+  }
   const n = generarReporte_(fecha);
   SpreadsheetApp.getActive().toast('Reporte del ' + fecha + ': ' + n + ' empleados', 'Checador');
 }
 
 /** Arma (o rehace) el resumen de un día: una fila por empleado activo o con checadas. */
 function generarReporte_(fecha) {
+  // Protección: una fecha archivada ya no tiene checadas en Registros; rehacerla borraría su reporte.
+  if (fecha < corteArchivo_()) return 0;
   const ss = SpreadsheetApp.getActive();
   const hojaReg = ss.getSheetByName(HOJA.REGISTROS);
   // Las filas se agregan en orden de llegada: las de esta fecha empiezan en su primera aparición.
