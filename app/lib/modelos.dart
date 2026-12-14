@@ -126,6 +126,8 @@ class Registro {
   final String? fotoPath;
   final int? relojCaptura; // reloj interno del teléfono al tomar la foto (ms)
   final int? arranquesCaptura; // veces que se ha encendido el teléfono
+  final String? vida; // prueba de vida: ok / fallida / no_disponible
+  final String? vidaDetalle;
   String estado;
   int intentos;
   String? error;
@@ -143,6 +145,8 @@ class Registro {
     this.fotoPath,
     this.relojCaptura,
     this.arranquesCaptura,
+    this.vida,
+    this.vidaDetalle,
     this.estado = EstadoRegistro.pendiente,
     this.intentos = 0,
     this.error,
@@ -165,6 +169,8 @@ class Registro {
         fotoPath: j['fotoPath'],
         relojCaptura: (j['relojCaptura'] as num?)?.toInt(),
         arranquesCaptura: (j['arranquesCaptura'] as num?)?.toInt(),
+        vida: j['vida'] as String?,
+        vidaDetalle: j['vidaDetalle'] as String?,
         estado: j['estado'] ?? EstadoRegistro.pendiente,
         intentos: j['intentos'] ?? 0,
         error: j['error'],
@@ -183,6 +189,8 @@ class Registro {
         'fotoPath': fotoPath,
         'relojCaptura': relojCaptura,
         'arranquesCaptura': arranquesCaptura,
+        'vida': vida,
+        'vidaDetalle': vidaDetalle,
         'estado': estado,
         'intentos': intentos,
         'error': error,

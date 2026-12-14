@@ -17,6 +17,7 @@ import '../reloj.dart';
 import '../sincronizador.dart';
 import '../tema.dart';
 import '../ubicacion.dart';
+import 'camara.dart';
 import 'confirmar.dart';
 import 'login.dart';
 
@@ -188,14 +189,28 @@ class _PantallaInicioState extends State<PantallaInicio>
           Ubicacion.obtener().then<Object>((p) => p, onError: (Object e) => e);
       var busqueda = buscar();
 
-      final foto = await ImagePicker().pickImage(
-        source: ImageSource.camera,
-        preferredCameraDevice: CameraDevice.front,
-        maxWidth: 960,
-        maxHeight: 960,
-        imageQuality: 65,
-      );
-      if (foto == null) return;
+      // Foto con prueba de vida (cámara dentro de la app)
+      if (!mounted) return;
+      final camara = await Navigator.of(context).push<ResultadoCamara>(
+          MaterialPageRoute(builder: (_) => const PantallaCamara()));
+      if (camara == null) return; // canceló
+      var vida = camara.vida;
+      var vidaDetalle = camara.detalle;
+      String? rutaFoto = camara.fotoPath;
+      if (rutaFoto == null) {
+        // El teléfono no pudo usar la cámara de la app: se usa la cámara normal
+        final alterna = await ImagePicker().pickImage(
+          source: ImageSource.camera,
+          preferredCameraDevice: CameraDevice.front,
+          maxWidth: 960,
+          maxHeight: 960,
+          imageQuality: 65,
+        );
+        if (alterna == null) return;
+        rutaFoto = alterna.path;
+        vida = PruebaVida.noDisponible;
+      }
+      final foto = XFile(rutaFoto);
       final capturado = DateTime.now();
       final reloj = await RelojInterno.leer();
 
@@ -238,6 +253,8 @@ class _PantallaInicioState extends State<PantallaInicio>
         precision: pos.accuracy,
         simulada: pos.isMocked,
         fotoPath: ruta,
+        vida: vida,
+        vidaDetalle: vidaDetalle,
         relojCaptura: reloj?.transcurrido,
         arranquesCaptura: reloj?.arranques,
         dentro: dist == null ? null : (dist <= ses.sitio.radio ? 'Sí' : 'No'),

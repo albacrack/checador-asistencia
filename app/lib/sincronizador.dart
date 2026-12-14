@@ -81,6 +81,8 @@ class Sincronizador extends ChangeNotifier {
         'arranquesCaptura': r.arranquesCaptura,
         'relojEnvio': reloj?.transcurrido,
         'arranquesEnvio': reloj?.arranques,
+        'vida': r.vida,
+        'vidaDetalle': r.vidaDetalle,
         'lat': r.lat,
         'lng': r.lng,
         'precision': r.precision,

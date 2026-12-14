@@ -13,7 +13,7 @@
  */
 
 const TZ = 'America/Mexico_City';
-const VERSION_BACKEND = '1.2';
+const VERSION_BACKEND = '1.3';
 
 const HOJA = {
   SITIOS: 'Sitios',
@@ -42,7 +42,7 @@ const COLS = {
     'Hora entrada', 'Hora salida', 'Días laborales'],
   REGISTROS: ['ID', 'Fecha', 'Hora', 'Usuario', 'Nombre', 'Tipo', 'Sitio asignado', 'Dentro del sitio',
     'Distancia al sitio (m)', 'Latitud', 'Longitud', 'Precisión GPS (m)', 'Ubicación simulada', 'Mapa', 'Foto',
-    'Enviado sin señal', 'Hora de recepción', 'Observaciones', 'Dispositivo', 'Versión app'],
+    'Enviado sin señal', 'Hora de recepción', 'Observaciones', 'Dispositivo', 'Versión app', 'Prueba de vida'],
   REPORTE: ['Fecha', 'Usuario', 'Nombre', 'Sitio', 'Entrada', 'Salida a comer', 'Regreso de comer', 'Salida',
     'Horas trabajadas', 'Minutos de comida', 'Checadas fuera del sitio', 'Observaciones', 'Horario', 'Retardo (min)'],
 };
@@ -407,6 +407,11 @@ function registro_(req) {
   }
 
   if (req.simulada === true) obs.push('Posible ubicación falsa (GPS simulado)');
+
+  // Prueba de vida (app 1.3.0 o más nueva): parpadear / girar / sonreír antes de la foto
+  const vida = { ok: 'Superada', fallida: 'No superada', no_disponible: 'No disponible' }[String(req.vida || '')] || '';
+  if (vida === 'No superada') obs.push('Foto sin prueba de vida (no completó los retos)');
+  if (vida === 'No disponible') obs.push('Prueba de vida no disponible en este teléfono');
   if (dentro === 'No') obs.push('Fuera del sitio asignado');
 
   const fila = [
@@ -419,6 +424,7 @@ function registro_(req) {
     obs.join('; '),
     String(req.dispositivo || '').slice(0, 80),
     String(req.version || '').slice(0, 20),
+    vida,
   ];
 
   // 4) Escribir la fila (con candado, revisando de nuevo duplicados)
@@ -711,7 +717,11 @@ function hojaHistorica_(anio) {
     h.getRange('Q:Q').setNumberFormat('@');
     props.setProperty(clave, libro.getId());
   }
-  return libro.getSheetByName(HOJA.REGISTROS) || libro.getSheets()[0];
+  const hojaHist = libro.getSheetByName(HOJA.REGISTROS) || libro.getSheets()[0];
+  // encabezados al día (por si se agregaron columnas nuevas)
+  hojaHist.getRange(1, 1, 1, COLS.REGISTROS.length).setValues([COLS.REGISTROS])
+    .setFontWeight('bold').setBackground('#704C1C').setFontColor('#F3E9D2');
+  return hojaHist;
 }
 
 /* ============================================================
@@ -782,7 +792,8 @@ function generarReporte_(fecha) {
     const usuario = normalizarUsuario_(r[cR['Usuario']]);
     if (!emp[usuario]) emp[usuario] = { usuario, nombre: r[cR['Nombre']], sitio: r[cR['Sitio asignado']], activo: true,
       checadas: [], horario: sinHorario };
-    emp[usuario].checadas.push({ hora: r[cR['Hora']], tipo: r[cR['Tipo']], dentro: r[cR['Dentro del sitio']] });
+    emp[usuario].checadas.push({ hora: r[cR['Hora']], tipo: r[cR['Tipo']], dentro: r[cR['Dentro del sitio']],
+      vida: r[cR['Prueba de vida']] || '' });
   });
 
   const minutos = h => { const p = h.split(':').map(Number); return p[0] * 60 + p[1] + (p[2] || 0) / 60; };
@@ -812,6 +823,8 @@ function generarReporte_(fecha) {
       horas = Math.round(((minutos(salida) - minutos(entrada) - (comida || 0)) / 60) * 100) / 100;
     }
     const fuera = ch.filter(x => x.dentro === 'No').length;
+    const sinVida = ch.filter(x => x.vida === 'No superada' || x.vida === 'No disponible').length;
+    if (sinVida) obs.push(sinVida + ' checada(s) sin prueba de vida: revisar foto');
 
     // Horario y retardo
     const hor = e.horario;

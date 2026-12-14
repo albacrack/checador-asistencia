@@ -5,6 +5,8 @@
     <!-- Ubicación de la checada -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <!-- Cámara de la app (foto con prueba de vida) -->
+    <uses-permission android:name="android.permission.CAMERA"/>
     <!-- Avisos a la hora de checar -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
