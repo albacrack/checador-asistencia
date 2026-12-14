@@ -45,6 +45,7 @@ class _PantallaLoginState extends State<PantallaLogin> {
         timeout: const Duration(seconds: 30),
       );
       await Almacen.guardarSesion(Sesion.fromJson(r));
+      await Almacen.guardarConfigApp(r['app']);
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const PantallaInicio()));

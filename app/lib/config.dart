@@ -7,7 +7,7 @@ class Config {
     defaultValue: '',
   );
 
-  static const String versionApp = '1.1.0';
+  static const String versionApp = '1.2.0';
 
   /// Días que se conservan en el teléfono los registros ya enviados.
   static const int diasHistorial = 7;

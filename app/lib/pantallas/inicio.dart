@@ -5,12 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
 import '../almacen.dart';
 import '../api.dart';
 import '../avisos.dart';
+import '../config.dart';
 import '../modelos.dart';
+import '../reloj.dart';
 import '../sincronizador.dart';
 import '../tema.dart';
 import '../ubicacion.dart';
@@ -28,6 +31,7 @@ class _PantallaInicioState extends State<PantallaInicio>
     with WidgetsBindingObserver {
   final _sync = Sincronizador.instancia;
   Sesion? _sesion;
+  ConfigApp _configApp = const ConfigApp();
   List<Registro> _hoy = [];
   int _pendientes = 0;
   bool _procesando = false;
@@ -78,6 +82,7 @@ class _PantallaInicioState extends State<PantallaInicio>
   Future<void> _cargar() async {
     final ses = await Almacen.sesion();
     final regs = await Almacen.registros();
+    final conf = await Almacen.configApp();
     final ahora = DateTime.now();
     final hoy = regs.where((r) {
       final f = r.fecha;
@@ -86,6 +91,7 @@ class _PantallaInicioState extends State<PantallaInicio>
     if (!mounted) return;
     setState(() {
       _sesion = ses;
+      _configApp = conf;
       _hoy = hoy;
       _pendientes = regs.where((r) => r.pendiente).length;
     });
@@ -121,6 +127,7 @@ class _PantallaInicioState extends State<PantallaInicio>
           r['horario'] is Map<String, dynamic>
               ? Horario.fromJson(r['horario'] as Map<String, dynamic>)
               : ses.horario));
+      await Almacen.guardarConfigApp(r['app']);
       final hoy = r['hoy'].toString();
       final delServidor = (r['registros'] as List? ?? []).map((e) {
         final m = e as Map<String, dynamic>;
@@ -190,6 +197,7 @@ class _PantallaInicioState extends State<PantallaInicio>
       );
       if (foto == null) return;
       final capturado = DateTime.now();
+      final reloj = await RelojInterno.leer();
 
       // 3) Esperar la ubicación
       var resultado = await _esperarUbicacion(busqueda);
@@ -230,6 +238,8 @@ class _PantallaInicioState extends State<PantallaInicio>
         precision: pos.accuracy,
         simulada: pos.isMocked,
         fotoPath: ruta,
+        relojCaptura: reloj?.transcurrido,
+        arranquesCaptura: reloj?.arranques,
         dentro: dist == null ? null : (dist <= ses.sitio.radio ? 'Sí' : 'No'),
         distancia: dist,
       );
@@ -437,6 +447,7 @@ class _PantallaInicioState extends State<PantallaInicio>
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
                 children: [
+                  if (_configApp.desactualizada(Config.versionApp)) _bannerActualizar(),
                   // Saludo, fecha y hora
                   Text('Hola, ${ses.nombre.split(' ').first}',
                       style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
@@ -537,6 +548,57 @@ class _PantallaInicioState extends State<PantallaInicio>
               ),
             ),
     );
+  }
+
+  /// Aviso de versión nueva (la versión mínima se define en la hoja Configuración).
+  Widget _bannerActualizar() {
+    final enlace = _configApp.enlace;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Marca.rojo.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Marca.rojo.withValues(alpha: 0.5)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          const Icon(Icons.system_update, color: Marca.rojo),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Hay una versión nueva del checador (${_configApp.versionMinima}). '
+              'Tienes la ${Config.versionApp}. '
+              '${enlace.isEmpty ? 'Pide el archivo de instalación a TI.' : 'Descárgala e instálala encima de esta; no pierdes tus registros.'}',
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+        ]),
+        if (enlace.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+                backgroundColor: Marca.rojo, minimumSize: const Size(0, 44)),
+            onPressed: () => _abrirEnlace(enlace),
+            icon: const Icon(Icons.download),
+            label: const Text('DESCARGAR ACTUALIZACIÓN'),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  Future<void> _abrirEnlace(String enlace) async {
+    final uri = Uri.tryParse(enlace);
+    var ok = false;
+    if (uri != null) {
+      try {
+        ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } catch (_) {
+        ok = false;
+      }
+    }
+    if (!ok) _mensaje('No se pudo abrir el enlace. Pide el archivo de instalación a TI.');
   }
 
   Widget _bannerPendientes() {

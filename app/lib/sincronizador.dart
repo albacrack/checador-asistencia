@@ -8,6 +8,7 @@ import 'api.dart';
 import 'config.dart';
 import 'dispositivo.dart';
 import 'modelos.dart';
+import 'reloj.dart';
 
 /// Envía al servidor los registros pendientes, en orden.
 /// Si no hay señal se detiene y lo vuelve a intentar en la siguiente oportunidad
@@ -66,6 +67,7 @@ class Sincronizador extends ChangeNotifier {
       return true;
     }
 
+    final reloj = await RelojInterno.leer();
     try {
       final resp = await Api.post({
         'accion': 'registro',
@@ -74,6 +76,11 @@ class Sincronizador extends ChangeNotifier {
         'id': r.id,
         'tipo': r.tipo,
         'capturadoEn': r.capturadoEn,
+        // reloj interno al tomar la foto y al enviar: el servidor calcula la hora real
+        'relojCaptura': r.relojCaptura,
+        'arranquesCaptura': r.arranquesCaptura,
+        'relojEnvio': reloj?.transcurrido,
+        'arranquesEnvio': reloj?.arranques,
         'lat': r.lat,
         'lng': r.lng,
         'precision': r.precision,

@@ -13,13 +13,20 @@
  */
 
 const TZ = 'America/Mexico_City';
-const VERSION_BACKEND = '1.1';
+const VERSION_BACKEND = '1.2';
 
 const HOJA = {
   SITIOS: 'Sitios',
   USUARIOS: 'Usuarios',
   REGISTROS: 'Registros',
   REPORTE: 'Reporte diario',
+  CONFIG: 'Configuración',
+};
+
+/** Parámetros de la hoja Configuración. */
+const CONF = {
+  VERSION_MINIMA: 'Versión mínima de la app',
+  ENLACE: 'Enlace de descarga',
 };
 
 const TIPOS = {
@@ -45,6 +52,8 @@ const MINUTOS_BLOQUEO = 15;
 const MIN_LARGO_CONTRASENA = 4;
 const TOLERANCIA_RELOJ_MIN = 10;       // diferencia permitida entre hora del teléfono y del servidor
 const TOLERANCIA_RETARDO_MIN = 10;     // minutos después de la hora de entrada antes de contar retardo
+const FILAS_RECIENTES = 6000;          // filas de Registros que se revisan en cada checada (~1 mes)
+const MESES_EN_REGISTROS = 2;          // meses que se quedan en Registros; lo anterior va al archivo histórico
 
 /* ============================================================
  *  MENÚ Y CONFIGURACIÓN
@@ -57,6 +66,8 @@ function onOpen() {
     .addItem('Aplicar contraseñas nuevas', 'aplicarContrasenas')
     .addItem('Generar reporte de hoy', 'generarReporteHoy')
     .addItem('Generar reporte de una fecha…', 'generarReporteFecha')
+    .addSeparator()
+    .addItem('Archivar registros antiguos', 'archivarRegistros')
     .addToUi();
 }
 
@@ -64,6 +75,10 @@ function onOpen() {
 function onEdit(e) {
   try {
     const hoja = e.range.getSheet();
+    if (hoja.getName() === HOJA.CONFIG) {   // que la app vea el cambio de inmediato
+      CacheService.getScriptCache().remove('config_app');
+      return;
+    }
     if (hoja.getName() !== HOJA.USUARIOS || e.range.getRow() < 2) return;
     const col = COLS.USUARIOS.indexOf('Contraseña nueva') + 1;
     if (e.range.getColumn() <= col && col <= e.range.getLastColumn()) aplicarContrasenas(true);
@@ -130,6 +145,27 @@ function configurar() {
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('reporteNocturno').timeBased().atHour(23).nearMinute(45).everyDays(1)
     .inTimezone(TZ).create();
+
+  // Archivo histórico: el día 1 de cada mes a las 3:00
+  ScriptApp.getProjectTriggers()
+    .filter(t => t.getHandlerFunction() === 'archivarRegistros')
+    .forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('archivarRegistros').timeBased().onMonthDay(1).atHour(3).inTimezone(TZ).create();
+
+  // Configuración de la app (aviso de versión nueva)
+  const conf = asegurarHoja_(HOJA.CONFIG, ['Parámetro', 'Valor']);
+  const existentes = conf.getRange('A:A').getDisplayValues().map(r => r[0]);
+  [[CONF.VERSION_MINIMA, '', 'Si la app del empleado es más vieja que esta versión (p. ej. 1.2.0), le aparece un aviso para actualizar.'],
+   [CONF.ENLACE, '', 'Enlace donde los empleados descargan el APK nuevo (p. ej. un archivo compartido en Drive).']]
+    .forEach(([p, v, nota]) => {
+      if (existentes.indexOf(p) < 0) {
+        conf.appendRow([p, v]);
+        conf.getRange(conf.getLastRow(), 1).setNote(nota);
+      }
+    });
+  conf.getRange('B:B').setNumberFormat('@');
+  conf.setColumnWidth(1, 220);
+  conf.setColumnWidth(2, 420);
 
   const hojaVacia = ss.getSheetByName('Hoja 1') || ss.getSheetByName('Sheet1') || ss.getSheetByName('Hoja1');
   if (hojaVacia && ss.getSheets().length > 1) ss.deleteSheet(hojaVacia);
@@ -273,14 +309,33 @@ function login_(req) {
   u.hoja.getRange(u.fila, u.c['Último acceso'] + 1)
     .setValue(Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'));
 
-  return { ok: true, token: token, usuario: usuario, nombre: u.nombre, sitio: sitio_(u.sitio), horario: u.horario };
+  return { ok: true, token: token, usuario: usuario, nombre: u.nombre, sitio: sitio_(u.sitio), horario: u.horario,
+    app: configApp_() };
+}
+
+/** Versión mínima y enlace de descarga (hoja Configuración). Se guarda 10 min en caché. */
+function configApp_() {
+  const cache = CacheService.getScriptCache();
+  const guardado = cache.get('config_app');
+  if (guardado) return JSON.parse(guardado);
+  const res = { versionMinima: '', enlace: '' };
+  const hoja = SpreadsheetApp.getActive().getSheetByName(HOJA.CONFIG);
+  if (hoja) {
+    hoja.getDataRange().getDisplayValues().forEach(r => {
+      const p = String(r[0]).trim(), v = String(r[1] || '').trim();
+      if (p === CONF.VERSION_MINIMA) res.versionMinima = v;
+      if (p === CONF.ENLACE) res.enlace = v;
+    });
+  }
+  cache.put('config_app', JSON.stringify(res), 600);
+  return res;
 }
 
 function estado_(req) {
   const u = autenticar_(req);
   if (u.error) return { ok: false, error: u.error, sesionInvalida: true };
   const hoy = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
-  return { ok: true, nombre: u.nombre, sitio: sitio_(u.sitio), horario: u.horario, hoy: hoy,
+  return { ok: true, nombre: u.nombre, sitio: sitio_(u.sitio), horario: u.horario, app: configApp_(), hoy: hoy,
     registros: registrosDe_(u.usuario, hoy) };
 }
 
@@ -295,10 +350,31 @@ function registro_(req) {
   if (!req.foto) return { ok: false, error: 'Falta la foto' };
 
   const ahora = new Date();
-  const capturado = req.capturadoEn ? new Date(Number(req.capturadoEn)) : ahora;
+  const offline = req.offline === true;
+  const obs = [];
+
+  // Hora de la checada. La hora del teléfono se puede alterar (sobre todo sin señal),
+  // así que se verifica con el reloj interno del teléfono, que no se puede cambiar:
+  // hora real = hora del servidor − (reloj al enviar − reloj al tomar la foto).
+  let capturado = req.capturadoEn ? new Date(Number(req.capturadoEn)) : ahora;
+  const v = horaVerificada_(req, ahora);
+  if (v.estado === 'ok') {
+    if (Math.abs(capturado - v.hora) > TOLERANCIA_RELOJ_MIN * 60000) {
+      obs.push('Hora del teléfono alterada: decía ' + Utilities.formatDate(capturado, TZ, 'yyyy-MM-dd HH:mm') +
+        '; se registró la hora real');
+      capturado = v.hora;
+    }
+  } else if (v.estado === 'reinicio') {
+    if (offline || Math.abs(ahora - capturado) > TOLERANCIA_RELOJ_MIN * 60000) {
+      obs.push('Hora no verificable: el teléfono se reinició antes de enviar');
+    }
+  } else if (!offline && Math.abs(ahora - capturado) > TOLERANCIA_RELOJ_MIN * 60000) {
+    // versión anterior de la app (sin reloj interno)
+    obs.push('La hora del teléfono no coincide con la del servidor');
+  }
+  if (capturado > ahora) capturado = ahora;   // nunca una checada "en el futuro"
   const fecha = Utilities.formatDate(capturado, TZ, 'yyyy-MM-dd');
   const hora = Utilities.formatDate(capturado, TZ, 'HH:mm:ss');
-  const offline = req.offline === true;
 
   const lock = LockService.getScriptLock();
 
@@ -330,10 +406,6 @@ function registro_(req) {
     }
   }
 
-  const obs = [];
-  if (!offline && Math.abs(ahora - capturado) > TOLERANCIA_RELOJ_MIN * 60000) {
-    obs.push('La hora del teléfono no coincide con la del servidor');
-  }
   if (req.simulada === true) obs.push('Posible ubicación falsa (GPS simulado)');
   if (dentro === 'No') obs.push('Fuera del sitio asignado');
 
@@ -441,17 +513,27 @@ function sitio_(nombre) {
   return { nombre: nombre || 'Sin sitio', lat: null, lng: null, radio: 150 };
 }
 
-function existeRegistro_(id) {
-  const hoja = SpreadsheetApp.getActive().getSheetByName(HOJA.REGISTROS);
-  if (hoja.getLastRow() < 2) return false;
-  return hoja.getRange(2, 1, hoja.getLastRow() - 1, 1)
-    .createTextFinder(id).matchEntireCell(true).findNext() !== null;
+/** Rango con las últimas n filas de datos de una hoja (sin encabezado), o null si está vacía. */
+function ultimasFilas_(hoja, n, columnas) {
+  const ultima = hoja.getLastRow();
+  if (ultima < 2) return null;
+  const desde = Math.max(2, ultima - n + 1);
+  return hoja.getRange(desde, 1, ultima - desde + 1, columnas);
 }
 
+/** ¿Ya se recibió esta checada? (reintentos de la app). Revisa solo las filas recientes. */
+function existeRegistro_(id) {
+  const hoja = SpreadsheetApp.getActive().getSheetByName(HOJA.REGISTROS);
+  const rango = ultimasFilas_(hoja, FILAS_RECIENTES, 1);
+  return rango !== null && rango.createTextFinder(id).matchEntireCell(true).findNext() !== null;
+}
+
+/** Checadas de un usuario en una fecha (hoy): están entre las filas más recientes. */
 function registrosDe_(usuario, fecha) {
   const hoja = SpreadsheetApp.getActive().getSheetByName(HOJA.REGISTROS);
-  if (hoja.getLastRow() < 2) return [];
-  const datos = hoja.getRange(2, 1, hoja.getLastRow() - 1, 8).getDisplayValues();
+  const rango = ultimasFilas_(hoja, FILAS_RECIENTES, 8);
+  if (!rango) return [];
+  const datos = rango.getDisplayValues();
   const inv = {};
   Object.keys(TIPOS).forEach(k => inv[TIPOS[k]] = k);
   return datos
@@ -464,6 +546,20 @@ function distanciaMetros_(lat1, lng1, lat2, lng2) {
   const dLat = (lat2 - lat1) * rad, dLng = (lng2 - lng1) * rad;
   const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+/**
+ * Hora real de la checada según el reloj interno del teléfono.
+ * estado: 'ok' (hora calculada), 'reinicio' (el teléfono se reinició entre la foto y el envío)
+ * o 'sin_datos' (versión anterior de la app).
+ */
+function horaVerificada_(req, ahora) {
+  const rc = numero_(req.relojCaptura), re = numero_(req.relojEnvio);
+  if (rc === null || re === null) return { estado: 'sin_datos' };
+  const ac = numero_(req.arranquesCaptura), ae = numero_(req.arranquesEnvio);
+  const mismoEncendido = (ac === null || ae === null || ac < 0 || ae < 0) ? true : ac === ae;
+  if (!mismoEncendido || re < rc) return { estado: 'reinicio' };
+  return { estado: 'ok', hora: new Date(ahora.getTime() - (re - rc)) };
 }
 
 /* ---------- Horario ---------- */
@@ -521,6 +617,100 @@ function diaSemana_(fecha) {
 }
 
 /* ============================================================
+ *  ARCHIVO HISTÓRICO
+ *  Para que la hoja Registros no crezca sin límite, cada mes se mueven
+ *  las checadas de meses anteriores a "Checador Asistencia - Histórico <año>"
+ *  (en la misma carpeta de Drive). Las ligas a fotos y mapas se conservan.
+ * ============================================================ */
+
+function archivarRegistros() {
+  const n = archivarRegistros_();
+  try {
+    SpreadsheetApp.getActive().toast(n + ' registro(s) movido(s) al archivo histórico', 'Checador');
+  } catch (e) { /* ejecución automática: sin pantalla */ }
+}
+
+function archivarRegistros_() {
+  const ss = SpreadsheetApp.getActive();
+  const hoja = ss.getSheetByName(HOJA.REGISTROS);
+  const ultima = hoja.getLastRow();
+  if (ultima < 2) return 0;
+
+  // Fecha de corte: primer día del mes que se conserva
+  const hoy = new Date();
+  const corte = Utilities.formatDate(
+    new Date(hoy.getFullYear(), hoy.getMonth() - (MESES_EN_REGISTROS - 1), 1), TZ, 'yyyy-MM-dd');
+  const nCol = COLS.REGISTROS.length;
+  const cFecha = COLS.REGISTROS.indexOf('Fecha');
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(60000);
+  try {
+    const rango = hoja.getRange(2, 1, ultima - 1, nCol);
+    const valores = rango.getValues();
+    const formulas = rango.getFormulas();
+    const fechas = rango.getDisplayValues().map(r => r[cFecha]);
+    const filas = valores.map((r, i) => r.map((v, j) => formulas[i][j] || v));
+
+    const quedan = [], porAnio = {};
+    filas.forEach((r, i) => {
+      const f = fechas[i];
+      if (/^\d{4}-\d{2}-\d{2}$/.test(f) && f < corte) {
+        const anio = f.slice(0, 4);
+        (porAnio[anio] = porAnio[anio] || []).push(r);
+      } else {
+        quedan.push(r);
+      }
+    });
+    const movidos = filas.length - quedan.length;
+    if (!movidos) return 0;
+
+    // 1) Copiar al histórico de cada año
+    Object.keys(porAnio).forEach(anio => {
+      const destino = hojaHistorica_(anio);
+      destino.getRange(destino.getLastRow() + 1, 1, porAnio[anio].length, nCol).setValues(porAnio[anio]);
+    });
+    SpreadsheetApp.flush();
+
+    // 2) Dejar en Registros solo lo reciente
+    rango.clearContent();
+    if (quedan.length) hoja.getRange(2, 1, quedan.length, nCol).setValues(quedan);
+    // se borran las filas sobrantes (siempre queda al menos una fila vacía bajo el encabezado)
+    const desde = Math.max(quedan.length + 2, 3);
+    if (ultima >= desde) hoja.deleteRows(desde, ultima - desde + 1);
+    return movidos;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Hoja "Registros" del archivo histórico de un año (lo crea si no existe). */
+function hojaHistorica_(anio) {
+  const props = PropertiesService.getScriptProperties();
+  const clave = 'HISTORICO_' + anio;
+  let libro = null;
+  const id = props.getProperty(clave);
+  if (id) {
+    try { libro = SpreadsheetApp.openById(id); } catch (e) { libro = null; }
+  }
+  if (!libro) {
+    libro = SpreadsheetApp.create('Checador Asistencia - Histórico ' + anio);
+    libro.setSpreadsheetTimeZone(TZ);
+    const archivo = DriveApp.getFileById(libro.getId());
+    const padres = DriveApp.getFileById(SpreadsheetApp.getActive().getId()).getParents();
+    if (padres.hasNext()) archivo.moveTo(padres.next());
+    const h = libro.getSheets()[0].setName(HOJA.REGISTROS);
+    h.getRange(1, 1, 1, COLS.REGISTROS.length).setValues([COLS.REGISTROS])
+      .setFontWeight('bold').setBackground('#704C1C').setFontColor('#F3E9D2');
+    h.setFrozenRows(1);
+    h.getRange('A:C').setNumberFormat('@');
+    h.getRange('Q:Q').setNumberFormat('@');
+    props.setProperty(clave, libro.getId());
+  }
+  return libro.getSheetByName(HOJA.REGISTROS) || libro.getSheets()[0];
+}
+
+/* ============================================================
  *  REPORTE DIARIO
  * ============================================================ */
 
@@ -548,8 +738,17 @@ function generarReporteFecha() {
 function generarReporte_(fecha) {
   const ss = SpreadsheetApp.getActive();
   const hojaReg = ss.getSheetByName(HOJA.REGISTROS);
-  const regs = hojaReg.getLastRow() < 2 ? [] :
-    hojaReg.getRange(2, 1, hojaReg.getLastRow() - 1, COLS.REGISTROS.length).getDisplayValues();
+  // Las filas se agregan en orden de llegada: las de esta fecha empiezan en su primera aparición.
+  let regs = [];
+  const ultima = hojaReg.getLastRow();
+  if (ultima >= 2) {
+    const primera = hojaReg.getRange(2, 2, ultima - 1, 1)
+      .createTextFinder(fecha).matchEntireCell(true).findNext();
+    if (primera) {
+      const desde = primera.getRow();
+      regs = hojaReg.getRange(desde, 1, ultima - desde + 1, COLS.REGISTROS.length).getDisplayValues();
+    }
+  }
   const cR = indices_(COLS.REGISTROS);
 
   // empleados activos

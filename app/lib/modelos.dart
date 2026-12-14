@@ -124,6 +124,8 @@ class Registro {
   final double? precision;
   final bool simulada;
   final String? fotoPath;
+  final int? relojCaptura; // reloj interno del teléfono al tomar la foto (ms)
+  final int? arranquesCaptura; // veces que se ha encendido el teléfono
   String estado;
   int intentos;
   String? error;
@@ -139,6 +141,8 @@ class Registro {
     this.precision,
     this.simulada = false,
     this.fotoPath,
+    this.relojCaptura,
+    this.arranquesCaptura,
     this.estado = EstadoRegistro.pendiente,
     this.intentos = 0,
     this.error,
@@ -159,6 +163,8 @@ class Registro {
         precision: _num(j['precision']),
         simulada: j['simulada'] == true,
         fotoPath: j['fotoPath'],
+        relojCaptura: (j['relojCaptura'] as num?)?.toInt(),
+        arranquesCaptura: (j['arranquesCaptura'] as num?)?.toInt(),
         estado: j['estado'] ?? EstadoRegistro.pendiente,
         intentos: j['intentos'] ?? 0,
         error: j['error'],
@@ -175,10 +181,43 @@ class Registro {
         'precision': precision,
         'simulada': simulada,
         'fotoPath': fotoPath,
+        'relojCaptura': relojCaptura,
+        'arranquesCaptura': arranquesCaptura,
         'estado': estado,
         'intentos': intentos,
         'error': error,
         'dentro': dentro,
         'distancia': distancia,
       };
+}
+
+/// Datos de la hoja Configuración: versión mínima de la app y dónde descargarla.
+class ConfigApp {
+  final String versionMinima;
+  final String enlace;
+
+  const ConfigApp({this.versionMinima = '', this.enlace = ''});
+
+  factory ConfigApp.fromJson(Map<String, dynamic>? j) => ConfigApp(
+        versionMinima: (j?['versionMinima'] ?? '').toString().trim(),
+        enlace: (j?['enlace'] ?? '').toString().trim(),
+      );
+
+  Map<String, dynamic> toJson() => {'versionMinima': versionMinima, 'enlace': enlace};
+
+  /// true si la versión instalada es más vieja que la mínima.
+  bool desactualizada(String versionInstalada) =>
+      versionMinima.isNotEmpty && compararVersiones(versionInstalada, versionMinima) < 0;
+}
+
+/// Compara '1.2.0' con '1.10.1': negativo si a < b, 0 si iguales, positivo si a > b.
+int compararVersiones(String a, String b) {
+  List<int> partes(String v) =>
+      v.split(RegExp(r'[.+\-]')).map((p) => int.tryParse(p.trim()) ?? 0).toList();
+  final pa = partes(a), pb = partes(b);
+  for (var i = 0; i < 3; i++) {
+    final x = i < pa.length ? pa[i] : 0, y = i < pb.length ? pb[i] : 0;
+    if (x != y) return x - y;
+  }
+  return 0;
 }

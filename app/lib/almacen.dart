@@ -13,6 +13,7 @@ import 'modelos.dart';
 class Almacen {
   static const _kSesion = 'sesion';
   static const _kRegistros = 'registros';
+  static const _kConfigApp = 'configApp';
 
   static Future<SharedPreferences> get _p => SharedPreferences.getInstance();
 
@@ -31,6 +32,22 @@ class Almacen {
       (await _p).setString(_kSesion, jsonEncode(s.toJson()));
 
   static Future<void> borrarSesion() async => (await _p).remove(_kSesion);
+
+  // ---------- configuración de la app (versión mínima) ----------
+  static Future<ConfigApp> configApp() async {
+    final s = (await _p).getString(_kConfigApp);
+    if (s == null) return const ConfigApp();
+    try {
+      return ConfigApp.fromJson(jsonDecode(s) as Map<String, dynamic>);
+    } catch (_) {
+      return const ConfigApp();
+    }
+  }
+
+  static Future<void> guardarConfigApp(dynamic j) async {
+    if (j is! Map<String, dynamic>) return;
+    await (await _p).setString(_kConfigApp, jsonEncode(ConfigApp.fromJson(j).toJson()));
+  }
 
   // ---------- registros ----------
   static List<Registro> _leer(SharedPreferences p) {
