@@ -1,9 +1,17 @@
+import java.io.FileInputStream
 import java.util.Properties
 
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Firma de la app: android/key.properties (no compartir; sin ella no se pueden
+// publicar actualizaciones que se instalen encima de la versión anterior).
+val keyFile: File = rootProject.file("key.properties")
+val keyProps = Properties().apply {
+    if (keyFile.exists()) FileInputStream(keyFile).use { stream -> load(stream) }
 }
 
 android {
@@ -14,6 +22,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // necesario para los avisos (flutter_local_notifications)
+        isCoreLibraryDesugaringEnabled = true
     }
 
     defaultConfig {
@@ -31,12 +41,6 @@ android {
         versionName = flutter.versionName
     }
 
-    // Firma de la app: android/key.properties (no compartir; sin ella no se pueden
-    // publicar actualizaciones que se instalen encima de la versión anterior).
-    val keyProps = Properties()
-    val keyFile = rootProject.file("key.properties")
-    if (keyFile.exists()) keyFile.inputStream().use { keyProps.load(it) }
-
     signingConfigs {
         if (keyFile.exists()) {
             create("release") {
@@ -50,6 +54,7 @@ android {
 
     buildTypes {
         release {
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (keyFile.exists()) signingConfigs.getByName("release")
                             else signingConfigs.getByName("debug")
         }
@@ -64,4 +69,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

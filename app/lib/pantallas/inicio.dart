@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 
 import '../almacen.dart';
 import '../api.dart';
+import '../avisos.dart';
 import '../modelos.dart';
 import '../sincronizador.dart';
 import '../tema.dart';
@@ -48,6 +49,7 @@ class _PantallaInicioState extends State<PantallaInicio>
       if (!r.contains(ConnectivityResult.none)) _sincronizar();
     });
     _cargar().then((_) async {
+      await Avisos.pedirPermiso();
       await _sincronizar();
       await _refrescarDelServidor();
     });
@@ -87,6 +89,7 @@ class _PantallaInicioState extends State<PantallaInicio>
       _hoy = hoy;
       _pendientes = regs.where((r) => r.pendiente).length;
     });
+    if (ses != null) await Avisos.programar(ses.horario, hoy);
   }
 
   Future<void> _sincronizar() async {
@@ -112,9 +115,12 @@ class _PantallaInicioState extends State<PantallaInicio>
       final r = await Api.post(
           {'accion': 'estado', 'usuario': ses.usuario, 'token': ses.token},
           timeout: const Duration(seconds: 30));
-      await Almacen.guardarSesion(ses.conSitio(
+      await Almacen.guardarSesion(ses.conDatos(
           (r['nombre'] ?? ses.nombre).toString(),
-          Sitio.fromJson(r['sitio'] as Map<String, dynamic>?)));
+          Sitio.fromJson(r['sitio'] as Map<String, dynamic>?),
+          r['horario'] is Map<String, dynamic>
+              ? Horario.fromJson(r['horario'] as Map<String, dynamic>)
+              : ses.horario));
       final hoy = r['hoy'].toString();
       final delServidor = (r['registros'] as List? ?? []).map((e) {
         final m = e as Map<String, dynamic>;
@@ -366,6 +372,7 @@ class _PantallaInicioState extends State<PantallaInicio>
     if (ok == true) {
       await Almacen.borrarSesion();
       await Almacen.borrarRegistrosEnviados();
+      await Avisos.cancelarTodo();
       _irALogin(null);
     }
   }
@@ -439,6 +446,16 @@ class _PantallaInicioState extends State<PantallaInicio>
                     const SizedBox(width: 4),
                     Text(ses.sitio.nombre, style: const TextStyle(color: Marca.cafe)),
                   ]),
+                  if (ses.horario.definido)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Row(children: [
+                        const Icon(Icons.schedule, size: 16, color: Marca.cafe),
+                        const SizedBox(width: 4),
+                        Text('Horario: ${ses.horario.descripcion}',
+                            style: const TextStyle(color: Marca.cafe)),
+                      ]),
+                    ),
                   const SizedBox(height: 18),
                   Card(
                     child: Padding(

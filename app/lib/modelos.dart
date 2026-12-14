@@ -33,17 +33,59 @@ class Sitio {
       {'nombre': nombre, 'lat': lat, 'lng': lng, 'radio': radio};
 }
 
+/// Horario del empleado (lo captura RH en la hoja Usuarios).
+class Horario {
+  final String entrada; // 'HH:mm' o ''
+  final String salida; // 'HH:mm' o ''
+  final List<int> dias; // 1 = lunes … 7 = domingo (igual que DateTime.weekday)
+  final String diasTexto;
+
+  const Horario({
+    this.entrada = '',
+    this.salida = '',
+    this.dias = const [1, 2, 3, 4, 5, 6, 7],
+    this.diasTexto = '',
+  });
+
+  bool get definido => entrada.isNotEmpty || salida.isNotEmpty;
+
+  factory Horario.fromJson(Map<String, dynamic>? j) {
+    if (j == null) return const Horario();
+    final dias = (j['dias'] as List? ?? [])
+        .map((e) => int.tryParse(e.toString()) ?? 0)
+        .where((d) => d >= 1 && d <= 7)
+        .toList();
+    return Horario(
+      entrada: (j['entrada'] ?? '').toString(),
+      salida: (j['salida'] ?? '').toString(),
+      dias: dias.isEmpty ? const [1, 2, 3, 4, 5, 6, 7] : dias,
+      diasTexto: (j['diasTexto'] ?? '').toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() =>
+      {'entrada': entrada, 'salida': salida, 'dias': dias, 'diasTexto': diasTexto};
+
+  /// Texto para mostrar, p. ej. "08:00 – 17:00 · L-V".
+  String get descripcion {
+    final horas = '${entrada.isEmpty ? '?' : entrada} – ${salida.isEmpty ? '?' : salida}';
+    return diasTexto.isEmpty ? horas : '$horas · $diasTexto';
+  }
+}
+
 class Sesion {
   final String usuario;
   final String token;
   final String nombre;
   final Sitio sitio;
+  final Horario horario;
 
   const Sesion({
     required this.usuario,
     required this.token,
     required this.nombre,
     required this.sitio,
+    this.horario = const Horario(),
   });
 
   factory Sesion.fromJson(Map<String, dynamic> j) => Sesion(
@@ -51,6 +93,7 @@ class Sesion {
         token: j['token'].toString(),
         nombre: (j['nombre'] ?? j['usuario']).toString(),
         sitio: Sitio.fromJson(j['sitio'] as Map<String, dynamic>?),
+        horario: Horario.fromJson(j['horario'] as Map<String, dynamic>?),
       );
 
   Map<String, dynamic> toJson() => {
@@ -58,10 +101,11 @@ class Sesion {
         'token': token,
         'nombre': nombre,
         'sitio': sitio.toJson(),
+        'horario': horario.toJson(),
       };
 
-  Sesion conSitio(String nombre, Sitio sitio) =>
-      Sesion(usuario: usuario, token: token, nombre: nombre, sitio: sitio);
+  Sesion conDatos(String nombre, Sitio sitio, Horario horario) => Sesion(
+      usuario: usuario, token: token, nombre: nombre, sitio: sitio, horario: horario);
 }
 
 /// Estado de un registro en el teléfono.

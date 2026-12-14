@@ -13,7 +13,7 @@
  */
 
 const TZ = 'America/Mexico_City';
-const VERSION_BACKEND = '1.0';
+const VERSION_BACKEND = '1.1';
 
 const HOJA = {
   SITIOS: 'Sitios',
@@ -31,18 +31,20 @@ const TIPOS = {
 
 const COLS = {
   SITIOS: ['Sitio', 'Latitud', 'Longitud', 'Radio (m)'],
-  USUARIOS: ['Usuario', 'Nombre', 'Sitio', 'Activo', 'Contraseña nueva', 'Contraseña asignada', 'Último acceso', 'Hash', 'Salt', 'Token'],
+  USUARIOS: ['Usuario', 'Nombre', 'Sitio', 'Activo', 'Contraseña nueva', 'Contraseña asignada', 'Último acceso', 'Hash', 'Salt', 'Token',
+    'Hora entrada', 'Hora salida', 'Días laborales'],
   REGISTROS: ['ID', 'Fecha', 'Hora', 'Usuario', 'Nombre', 'Tipo', 'Sitio asignado', 'Dentro del sitio',
     'Distancia al sitio (m)', 'Latitud', 'Longitud', 'Precisión GPS (m)', 'Ubicación simulada', 'Mapa', 'Foto',
     'Enviado sin señal', 'Hora de recepción', 'Observaciones', 'Dispositivo', 'Versión app'],
   REPORTE: ['Fecha', 'Usuario', 'Nombre', 'Sitio', 'Entrada', 'Salida a comer', 'Regreso de comer', 'Salida',
-    'Horas trabajadas', 'Minutos de comida', 'Checadas fuera del sitio', 'Observaciones'],
+    'Horas trabajadas', 'Minutos de comida', 'Checadas fuera del sitio', 'Observaciones', 'Horario', 'Retardo (min)'],
 };
 
 const MAX_INTENTOS_LOGIN = 5;          // intentos fallidos antes de bloquear
 const MINUTOS_BLOQUEO = 15;
 const MIN_LARGO_CONTRASENA = 4;
 const TOLERANCIA_RELOJ_MIN = 10;       // diferencia permitida entre hora del teléfono y del servidor
+const TOLERANCIA_RETARDO_MIN = 10;     // minutos después de la hora de entrada antes de contar retardo
 
 /* ============================================================
  *  MENÚ Y CONFIGURACIÓN
@@ -97,6 +99,17 @@ function configurar() {
   const reglaActivo = SpreadsheetApp.newDataValidation().requireValueInList(['Sí', 'No'], true).build();
   usuarios.getRange(2, 4, 999, 1).setDataValidation(reglaActivo);
   usuarios.setColumnWidths(1, nU, 140);
+  // Horario: hora de entrada/salida y días que trabaja
+  const colEnt = COLS.USUARIOS.indexOf('Hora entrada') + 1;
+  usuarios.getRange(2, colEnt, 999, 2).setNumberFormat('HH:mm');
+  usuarios.getRange(1, colEnt).setNote('Hora a la que debe entrar, p. ej. 08:00. Con más de ' +
+    TOLERANCIA_RETARDO_MIN + ' min de diferencia el reporte marca retardo. A esta hora le llega un aviso al celular.');
+  usuarios.getRange(1, colEnt + 1).setNote('Hora de salida, p. ej. 17:00. A esta hora le llega un aviso al celular.');
+  usuarios.getRange(1, colEnt + 2).setNote('Días que trabaja: L-V, L-S, L-D o una lista como L,M,X,J,V ' +
+    '(L lunes, M martes, X miércoles, J jueves, V viernes, S sábado, D domingo). Vacío = todos los días.');
+  const reglaDias = SpreadsheetApp.newDataValidation()
+    .requireValueInList(['L-V', 'L-S', 'L-D'], true).setAllowInvalid(true).build();
+  usuarios.getRange(2, colEnt + 2, 999, 1).setDataValidation(reglaDias);
 
   const registros = asegurarHoja_(HOJA.REGISTROS, COLS.REGISTROS);
   registros.getRange('A:C').setNumberFormat('@');   // ID, Fecha y Hora como texto
@@ -106,6 +119,7 @@ function configurar() {
   const reporte = asegurarHoja_(HOJA.REPORTE, COLS.REPORTE);
   reporte.getRange('A:H').setNumberFormat('@');
   reporte.getRange('I:I').setNumberFormat('0.00');
+  reporte.getRange('M:M').setNumberFormat('@');
 
   // Carpeta de fotos junto a la hoja
   carpetaFotos_();
@@ -259,14 +273,15 @@ function login_(req) {
   u.hoja.getRange(u.fila, u.c['Último acceso'] + 1)
     .setValue(Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'));
 
-  return { ok: true, token: token, usuario: usuario, nombre: u.nombre, sitio: sitio_(u.sitio) };
+  return { ok: true, token: token, usuario: usuario, nombre: u.nombre, sitio: sitio_(u.sitio), horario: u.horario };
 }
 
 function estado_(req) {
   const u = autenticar_(req);
   if (u.error) return { ok: false, error: u.error, sesionInvalida: true };
   const hoy = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
-  return { ok: true, nombre: u.nombre, sitio: sitio_(u.sitio), hoy: hoy, registros: registrosDe_(u.usuario, hoy) };
+  return { ok: true, nombre: u.nombre, sitio: sitio_(u.sitio), horario: u.horario, hoy: hoy,
+    registros: registrosDe_(u.usuario, hoy) };
 }
 
 function registro_(req) {
@@ -380,12 +395,16 @@ function numero_(v) {
 
 function buscarUsuario_(usuario) {
   const hoja = SpreadsheetApp.getActive().getSheetByName(HOJA.USUARIOS);
-  const datos = hoja.getDataRange().getValues();
+  const rango = hoja.getDataRange();
+  const datos = rango.getValues();
   const c = indices_(COLS.USUARIOS);
   for (let i = 1; i < datos.length; i++) {
     if (normalizarUsuario_(datos[i][c['Usuario']]) === usuario) {
       const r = datos[i];
+      // las horas se leen como texto (getValues da fechas de 1899 con zona horaria engañosa)
+      const disp = hoja.getRange(i + 1, 1, 1, rango.getNumColumns()).getDisplayValues()[0];
       return {
+        horario: horarioDe_(disp[c['Hora entrada']], disp[c['Hora salida']], disp[c['Días laborales']]),
         hoja: hoja, fila: i + 1, c: c, usuario: usuario,
         nombre: String(r[c['Nombre']] || usuario),
         sitio: String(r[c['Sitio']] || ''),
@@ -447,6 +466,60 @@ function distanciaMetros_(lat1, lng1, lat2, lng2) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
+/* ---------- Horario ---------- */
+
+/** { entrada: 'HH:mm' | '', salida: 'HH:mm' | '', dias: [1..7] (1 = lunes … 7 = domingo), diasTexto } */
+function horarioDe_(entrada, salida, dias) {
+  const texto = String(dias || '').trim();
+  return { entrada: horaTexto_(entrada), salida: horaTexto_(salida), dias: diasLaborales_(texto), diasTexto: texto || 'L-D' };
+}
+
+/** '8:00', '08:00:00', '5:30 p. m.' → 'HH:mm'; vacío o inválido → ''. */
+function horaTexto_(v) {
+  const s = String(v || '').trim().toLowerCase();
+  const m = s.match(/(\d{1,2})(?::(\d{2}))?/);
+  if (!m) return '';
+  let h = Number(m[1]);
+  const min = Number(m[2] || 0);
+  if (/p\.?\s*m/.test(s) && h < 12) h += 12;
+  if (/a\.?\s*m/.test(s) && h === 12) h = 0;
+  if (h > 23 || min > 59) return '';
+  return ('0' + h).slice(-2) + ':' + ('0' + min).slice(-2);
+}
+
+/** 'L-V', 'L-S', 'L,M,X,J,V', 'Lun-Vie'… → [1..7]. Vacío → todos los días. */
+function diasLaborales_(texto) {
+  const todos = [1, 2, 3, 4, 5, 6, 7];
+  const s = String(texto || '').toUpperCase()
+    .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, '');
+  if (!s) return todos;
+  const dia = t => {
+    const pref = { LU: 1, MA: 2, MI: 3, JU: 4, VI: 5, SA: 6, DO: 7 };
+    if (t.length >= 2 && pref[t.slice(0, 2)]) return pref[t.slice(0, 2)];
+    return { L: 1, M: 2, X: 3, J: 4, V: 5, S: 6, D: 7 }[t.charAt(0)] || null;
+  };
+  const res = [];
+  s.split(/[,;\/]+/).filter(Boolean).forEach(parte => {
+    const [a, b] = parte.split('-');
+    const ini = dia(a);
+    if (!ini) return;
+    const fin = b ? dia(b) : ini;
+    if (!fin) return;
+    for (let d = ini, n = 0; n < 7; d = d % 7 + 1, n++) {
+      if (res.indexOf(d) < 0) res.push(d);
+      if (d === fin) break;
+    }
+  });
+  return res.length ? res.sort() : todos;
+}
+
+/** Día de la semana de 'yyyy-MM-dd' con 1 = lunes … 7 = domingo. */
+function diaSemana_(fecha) {
+  const p = fecha.split('-').map(Number);
+  const d = new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay();
+  return d === 0 ? 7 : d;
+}
+
 /* ============================================================
  *  REPORTE DIARIO
  * ============================================================ */
@@ -480,18 +553,23 @@ function generarReporte_(fecha) {
   const cR = indices_(COLS.REGISTROS);
 
   // empleados activos
-  const datosU = ss.getSheetByName(HOJA.USUARIOS).getDataRange().getValues();
+  const datosU = ss.getSheetByName(HOJA.USUARIOS).getDataRange().getDisplayValues();
   const cU = indices_(COLS.USUARIOS);
+  const sinHorario = horarioDe_('', '', '');
   const emp = {};
   for (let i = 1; i < datosU.length; i++) {
-    const usuario = normalizarUsuario_(datosU[i][cU['Usuario']]);
+    const u = datosU[i];
+    const usuario = normalizarUsuario_(u[cU['Usuario']]);
     if (!usuario) continue;
-    const activo = String(datosU[i][cU['Activo']] || '').toLowerCase().startsWith('s');
-    emp[usuario] = { usuario, nombre: String(datosU[i][cU['Nombre']]), sitio: String(datosU[i][cU['Sitio']]), activo, checadas: [] };
+    const activo = String(u[cU['Activo']] || '').toLowerCase().startsWith('s');
+    emp[usuario] = { usuario, nombre: String(u[cU['Nombre']]), sitio: String(u[cU['Sitio']]), activo, checadas: [],
+      horario: horarioDe_(u[cU['Hora entrada']], u[cU['Hora salida']], u[cU['Días laborales']]) };
   }
+  const diaSem = diaSemana_(fecha);
   regs.filter(r => r[cR['Fecha']] === fecha).forEach(r => {
     const usuario = normalizarUsuario_(r[cR['Usuario']]);
-    if (!emp[usuario]) emp[usuario] = { usuario, nombre: r[cR['Nombre']], sitio: r[cR['Sitio asignado']], activo: true, checadas: [] };
+    if (!emp[usuario]) emp[usuario] = { usuario, nombre: r[cR['Nombre']], sitio: r[cR['Sitio asignado']], activo: true,
+      checadas: [], horario: sinHorario };
     emp[usuario].checadas.push({ hora: r[cR['Hora']], tipo: r[cR['Tipo']], dentro: r[cR['Dentro del sitio']] });
   });
 
@@ -499,7 +577,10 @@ function generarReporte_(fecha) {
   const hhmm = h => h ? h.slice(0, 5) : '';
 
   const filas = [];
-  Object.values(emp).filter(e => e.activo || e.checadas.length).forEach(e => {
+  Object.values(emp).forEach(e => {
+    const laboral = e.horario.dias.indexOf(diaSem) >= 0;
+    // inactivos sin checadas y días de descanso sin checadas no aparecen
+    if (!e.checadas.length && (!e.activo || !laboral)) return;
     const ch = e.checadas.sort((a, b) => a.hora.localeCompare(b.hora));
     const de = t => ch.filter(x => x.tipo === t).map(x => x.hora);
     const entrada = de(TIPOS.ENTRADA)[0] || '';
@@ -519,8 +600,21 @@ function generarReporte_(fecha) {
       horas = Math.round(((minutos(salida) - minutos(entrada) - (comida || 0)) / 60) * 100) / 100;
     }
     const fuera = ch.filter(x => x.dentro === 'No').length;
+
+    // Horario y retardo
+    const hor = e.horario;
+    const textoHorario = hor.entrada || hor.salida ? (hor.entrada || '?') + '-' + (hor.salida || '?') + ' ' + hor.diasTexto : '';
+    let retardo = '';
+    if (ch.length && !laboral) obs.push('Checó en día de descanso');
+    if (laboral && entrada && hor.entrada) {
+      const tarde = Math.floor(minutos(entrada) - minutos(hor.entrada + ':00'));
+      if (tarde > TOLERANCIA_RETARDO_MIN) {
+        retardo = tarde;
+        obs.push('Retardo de ' + tarde + ' min');
+      }
+    }
     filas.push([fecha, e.usuario, e.nombre, e.sitio, hhmm(entrada), hhmm(salidaCom), hhmm(regresoCom), hhmm(salida),
-      horas, comida, fuera, obs.join('; ')]);
+      horas, comida, fuera, obs.join('; '), textoHorario, retardo]);
   });
   filas.sort((a, b) => (a[3] + a[2]).localeCompare(b[3] + b[2]));
 
