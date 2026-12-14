@@ -45,9 +45,23 @@ class _PantallaCamaraState extends State<PantallaCamara> {
       enableClassification: true, // ojos abiertos y sonrisa
       enableTracking: true, // que sea la misma cara todo el tiempo
       performanceMode: FaceDetectorMode.fast,
-      minFaceSize: 0.25,
+      minFaceSize: 0.15,
     ),
   );
+
+  // Diagnóstico y autocorrección (orientación / formato de imagen)
+  ImageFormatGroup _formatoPedido = ImageFormatGroup.nv21;
+  int _cuadros = 0; // cuadros analizados
+  int _errores = 0; // cuadros que fallaron al analizar
+  int _erroresSeguidos = 0;
+  String _ultimoError = '';
+  String _infoImagen = '';
+  int _carasUltimo = 0;
+  bool _caraVistaAlgunaVez = false;
+  List<int> _rotaciones = const [270];
+  int _iRotacion = 0;
+  int _cuadrosSinCara = 0;
+  bool _reiniciando = false;
 
   late final List<_Reto> _retos;
   int _paso = 0; // índice del reto actual; == _retos.length cuando terminó
@@ -100,7 +114,7 @@ class _PantallaCamaraState extends State<PantallaCamara> {
         frontal,
         ResolutionPreset.medium,
         enableAudio: false,
-        imageFormatGroup: ImageFormatGroup.nv21,
+        imageFormatGroup: _formatoPedido,
       );
       await ctrl.initialize();
       if (!mounted) {
@@ -108,6 +122,11 @@ class _PantallaCamaraState extends State<PantallaCamara> {
         return;
       }
       _camara = frontal;
+      // Primero la orientación que reporta el sensor; si no aparece ninguna cara,
+      // se prueban las demás (hay teléfonos que reportan mal la orientación).
+      final base = frontal.sensorOrientation;
+      _rotaciones = [base, (base + 180) % 360, (base + 90) % 360, (base + 270) % 360];
+      _iRotacion = 0;
       setState(() => _ctrl = ctrl);
       await ctrl.startImageStream(_analizar);
     } on CameraException catch (e) {
@@ -125,25 +144,69 @@ class _PantallaCamaraState extends State<PantallaCamara> {
   // ------------------------------------------------------------ análisis
 
   Future<void> _analizar(CameraImage imagen) async {
-    if (_procesando || _tomando || !mounted) return;
+    if (_procesando || _tomando || _reiniciando || !mounted) return;
     _procesando = true;
     try {
+      _infoImagen = '${imagen.width}x${imagen.height} '
+          '${imagen.format.group.name}/${imagen.format.raw} '
+          '${imagen.planes.length}pl rot ${_rotaciones[_iRotacion]}';
       final entrada = _convertir(imagen);
-      if (entrada == null) return;
+      if (entrada == null) {
+        _registrarError('formato no soportado');
+        return;
+      }
       final caras = await _detector.processImage(entrada);
       if (!mounted) return;
+      _cuadros++;
+      _erroresSeguidos = 0;
+      _carasUltimo = caras.length;
+      if (caras.isNotEmpty) {
+        _caraVistaAlgunaVez = true; // la orientación actual es la correcta
+        _cuadrosSinCara = 0;
+      } else if (!_caraVistaAlgunaVez && ++_cuadrosSinCara >= 20) {
+        // ~20 cuadros sin ninguna cara: probar otra orientación
+        _cuadrosSinCara = 0;
+        _iRotacion = (_iRotacion + 1) % _rotaciones.length;
+      }
       _evaluar(caras);
-    } catch (_) {
-      // un cuadro que no se pudo analizar: se ignora
+    } catch (e) {
+      _registrarError(e.toString());
     } finally {
       _procesando = false;
     }
   }
 
+  void _registrarError(String texto) {
+    _errores++;
+    _erroresSeguidos++;
+    _ultimoError = texto.length > 80 ? texto.substring(0, 80) : texto;
+    if (mounted) setState(() {});
+    // Si el formato NV21 falla siempre en este teléfono, se reabre la cámara en YUV420
+    if (_erroresSeguidos >= 10 && _formatoPedido == ImageFormatGroup.nv21) {
+      _cambiarFormato();
+    }
+  }
+
+  Future<void> _cambiarFormato() async {
+    _reiniciando = true;
+    _formatoPedido = ImageFormatGroup.yuv420;
+    _erroresSeguidos = 0;
+    final viejo = _ctrl;
+    if (mounted) setState(() => _ctrl = null);
+    try {
+      if (viejo != null) {
+        if (viejo.value.isStreamingImages) await viejo.stopImageStream();
+        await viejo.dispose();
+      }
+    } catch (_) {}
+    _reiniciando = false;
+    if (mounted) await _iniciar();
+  }
+
   InputImage? _convertir(CameraImage imagen) {
     final camara = _camara;
     if (camara == null) return null;
-    final rotacion = InputImageRotationValue.fromRawValue(camara.sensorOrientation);
+    final rotacion = InputImageRotationValue.fromRawValue(_rotaciones[_iRotacion]);
     if (rotacion == null) return null;
     final Uint8List bytes;
     final int bytesPorRenglon;
@@ -380,6 +443,16 @@ class _PantallaCamaraState extends State<PantallaCamara> {
                       ),
                     ),
                   ]),
+                ),
+              ),
+              // Línea de diagnóstico (para soporte técnico)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'cuadros $_cuadros · caras $_carasUltimo · errores $_errores · $_infoImagen'
+                  '${_ultimoError.isEmpty ? '' : '\n$_ultimoError'}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white54, fontSize: 10),
                 ),
               ),
               if (_puedeOmitir && !_tomando)
